@@ -1,0 +1,94 @@
+﻿Proyecto "google-adk" - Resumen integral
+========================================
+1. Panorama general
+   - El repositorio automatiza el ciclo de vida de las reseñas del Hotel Boutique Street 50, desde la captura hasta el análisis y la respuesta.
+   - Combina un agente basado en Google ADK con utilidades de scraping, clasificación heurística, operaciones MySQL y control de tokens.
+   - Incorpora el ejercicio ME3 como nueva funcionalidad para auditar delegaciones con una pila LIFO y una cola FIFO, reflejando el flujo manual practicado en el curso.
+
+2. Documentación consultada
+   - `ME3/README.md` detalla el sistema de gestión de reseñas con pila y cola; el texto presenta caracteres cp1252, pero describe con precisión el flujo de carga, atención y resumen.
+   - `my_agent/README_workflow.md` explica el plan multiagente supervisado: un agente supervisor delega en agentes especializados de reseñas o base de datos reutilizando la pila y la cola de ME3.
+   - `my_agent/tools/README_db_tools.md` resume requisitos (.env con `MYSQL_*`), todas las funciones de base de datos y ejemplos de uso.
+   - `my_agent/tools/README_clasificacion.md` documenta el flujo heurístico de etiquetado y las rutas por defecto para archivos de scraping y clasificados.
+
+3. Arquitectura y módulos principales
+   - `my_agent/agent.py` configura un `Agent` de `google.adk` llamado `agente_resenas`. Declara herramientas `FunctionTool` para scraping, clasificar, leer resumen, operaciones MySQL y gestión de tokens. El callback `_registrar_tokens` registra cada respuesta en `token_tracker` con el modelo `gemini-2.5-flash`, y las instrucciones del agente fuerzan validar si el scraping debe ser headless antes de ejecutarlo.
+   - `my_agent/tools/scrape_tools.py` expone `run_booking_scraper`, que instancia `BookingReviewScraper` con `TARGET_URL` y guarda los resultados en Excel (`booking_reviews.xlsx` por defecto), asegurando extensiones compatibles con pandas.
+   - `my_agent/tools/classification_tools.py` implementa heurísticas basadas en subcadenas para etiquetar comentarios negativos (urgente, grave, normal) y positivos (memorable, interesante, normal). Detecta columnas automáticamente, soporta CSV y XLSX, y devuelve contadores agregados además de ejemplos con `leer_resumen_resenas`.
+   - `my_agent/tools/db_tools.py` carga credenciales desde `.env`, crea engines con SQLAlchemy y ofrece funciones para probar conexión, listar tablas, cargar datasets a MySQL, consultar con filtros opcionales, interpretar consultas en lenguaje natural y ejecutar un ETL que agrupa por bandas de score. Todas las rutas convergen en `_get_sql_engine` y usan pandas para E/S.
+   - `my_agent/utils/token_tracker.py` define `TokenTracker`, guarda cada invocación con timestamp e identificadores, calcula costos estimados por 1K tokens y expone herramientas para consultar, reiniciar y actualizar tarifas.
+   - `my_agent/settings.py` fija rutas base (`booking_reviews.xlsx`, `output_resenas.xlsx`) y la URL de scraping del hotel; los directorios se resuelven desde el propio módulo.
+   - `ME3/main.py` implementa el flujo interactivo descrito en el README: carga las reseñas CSV en una pila, permite responder una a una con control de salida y genera un resumen final iterando la cola de respuestas.
+   - `ME3/pila.py` modela la dataclass `reseña`, mapea los encabezados en castellano e integra la lista enlazada `ListClass` para ofrecer operaciones apilar, desapilar, iteración y carga desde CSV mediante `cargar_reseñas`.
+   - `ME3/queeue.py` contiene la dataclass `Respuestareseña` y la estructura `ColaRespuestas` construida sobre `NodeClass`. Ofrece encolado O(1), desencolado, iteración y helpers para inicializar colas pre pobladas.
+   - `ME3/ListClass.py` y `ME3/NodeClass.py` implementan la lista enlazada simple reutilizada por pila y cola.
+   - No existe un archivo `sd_tools.py` en el repositorio; las herramientas activas son `scrape_tools.py`, `classification_tools.py` y `db_tools.py`.
+
+4. Flujo operativo descrito en README_workflow
+   - El diseño propone un `agente_supervisor` que decide si delega en `agente_resenas` (scraping y clasificación) o `agente_mysql` (operaciones de base de datos).
+   - Cada delegación se audita registrando solicitudes en la pila `Pilareseas` (nombre afectado por la codificación del archivo `ME3/pila.py`, corresponde a la clase `PilaReseñas`) y respuestas en la cola `ColaRespuestas`, replicando el patrón ME3 para trazabilidad.
+   - El supervisor dispone de herramientas para transferir control, inspeccionar el workflow y registrar revisiones, además de utilidades de seguimiento de tokens.
+   - Aunque el README documenta esta división, el archivo `my_agent/agent.py` actual implementa un único agente llamado `agente_resenas`; integrar la capa supervisora será el siguiente paso para alinear documentación y código.
+
+5. Rol de ME3 como nueva funcionalidad
+   - ME3 aporta estructuras reutilizables para gestionar prioridades (LIFO para pendientes, FIFO para historiales) sin depender de bases de datos.
+   - En el contexto multiagente, la pila puede almacenar cada petición delegada y la cola conserva las respuestas y veredictos, facilitando auditoría humana.
+   - El CLI de ME3 sirve como demostración para el equipo de soporte y como fallback manual cuando el agente no esté disponible.
+
+6. Tecnologías y dependencias
+   - Python 3.9 es la base recomendada; `requirements.txt` incluye las librerías clave listadas abajo.
+   - `BookingReviewScraper` (importado desde `my_agent.scrapy2`) presumiblemente usa Selenium; requiere un driver y acceso a la página de Booking con la URL configurada en `TARGET_URL`.
+   - pandas y openpyxl permiten intercambiar archivos CSV o Excel para los pipelines de scraping, clasificación y ETL.
+   - SQLAlchemy y PyMySQL gestionan la persistencia en MySQL y soportan transacciones atómicas.
+   - python-dotenv carga las credenciales necesarias desde `my_agent/.env` para habilitar las herramientas de base de datos.
+
+   | Paquete          | Versión mínima |
+   |------------------|----------------|
+   | google-adk       | 1.4.2          |
+   | litellm          | 1.73.0         |
+   | jupyter          | 1.0.0          |
+   | pandas           | 2.2.0          |
+   | pydantic         | 2.6.0          |
+   | python-dotenv    | 1.0.1          |
+   | selenium         | 4.21.0         |
+   | SQLAlchemy       | 2.0.25         |
+   | PyMySQL          | 1.1.0          |
+   | openpyxl         | 3.1.2          |
+
+7. Configuración mínima (.env de base de datos)
+```
+MYSQL_HOST=localhost
+MYSQL_PORT=3306
+MYSQL_USER=root
+MYSQL_PASSWORD=****
+MYSQL_DATABASE=hotel_reviews
+```
+
+8. Ejecución y despliegue
+   - Instalar dependencias con `pip install -r requirements.txt` en el entorno virtual del repositorio.
+   - Configurar `my_agent/.env` con las variables anteriores antes de usar las herramientas de base de datos.
+   - Ejecutar el agente con `adk run my_agent/agent.py`; el modelo `gemini-2.5-flash` se invoca vía `google.adk` y exige confirmar si el scraping debe correr en modo headless.
+   - Correr el modo manual ME3 con `python ME3/main.py` para simular la pila y la cola desde consola.
+   - Verificar que `BookingReviewScraper` y el driver de Selenium estén presentes en `my_agent/scrapy2`; de lo contrario el scraping fallará.
+   - Asegurar que la base de datos MySQL sea accesible; `cargar_resenas_mysql` reemplaza la tabla destino por defecto salvo que se ajuste el parámetro `if_exists`.
+
+9. Ventajas y beneficios
+   - Arquitectura modular que separa scraping, clasificación, base de datos y monitoreo de tokens, facilitando pruebas y mantenimiento.
+   - Heurísticas livianas para clasificar reseñas permiten respuestas rápidas sin depender de modelos costosos.
+   - La integración con ME3 brinda trazabilidad clara de lo que se atendió primero y qué queda pendiente, tanto en CLI como en el workflow multiagente.
+   - Herramientas de token tracking ayudan a controlar costos y justifican el uso del modelo dentro del curso.
+
+10. Visuales sugeridos
+   - Incluir un diagrama de flujo que muestre cómo el `agente_supervisor` recibe la consulta, decide la delegación, y cómo ME3 registra las entradas (pila) y salidas (cola) de cada subagente.
+   - Añadir un esquema ligero de infraestructura resaltando la interacción entre Selenium/Booking, almacenamiento en Excel, MySQL y el agente principal.
+
+11. Recomendaciones y siguientes pasos
+   - Confirmar la ubicación real de `BookingReviewScraper` y documentar el driver requerido para Selenium.
+   - Implementar en código el agente supervisor descrito en `my_agent/README_workflow.md` para aprovechar la pila y la cola de ME3 durante la auditoría.
+   - Agregar pruebas unitarias o notebooks de validación para las heurísticas de clasificación, los filtros SQL y el ETL.
+   - Considerar convertir los datasets a UTF-8 para evitar problemas de codificación como los observados en los README en cp1252.
+
+12. Autoría y licencia
+   - Autor: Jhon Taborda
+   - Licencia: MIT
+   - Última revisión: octubre 2025
